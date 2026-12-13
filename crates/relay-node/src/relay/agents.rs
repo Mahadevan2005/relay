@@ -38,6 +38,7 @@ mod activation_journal;
 mod gate_enrolment;
 pub(crate) use gate_enrolment::{GateCleanup, GateRenewals, Renewal};
 mod naming;
+mod owner_recovery;
 mod registration_routes;
 mod removal;
 mod reply_setting;
@@ -376,6 +377,7 @@ impl Core {
 
     /// Account changes never transfer ownership of an existing agent.
     pub async fn credit_agents(&self) {
+        self.recover_codex_owners().await;
         self.agents_changed();
     }
 
@@ -509,6 +511,7 @@ impl Core {
             }
         } else if let Some(registration) = self.store.read(|s| s.registration_for(target).cloned())
         {
+            self.recover_codex_owner_soon(&registration);
             return Ok(already_registered(&registration, &self.machine_prefix));
         }
         let sessions = self.plugins.sessions.clone();
@@ -785,6 +788,7 @@ impl Core {
             if is_managed(target.kind) {
                 self.verify_managed_registration_authority(target).await?;
             }
+            self.recover_codex_owner_soon(&existing);
             return self.answer_registered(existing, raw_name, _changing).await;
         }
         // A session a spawn here has started is that spawn's agent: its own

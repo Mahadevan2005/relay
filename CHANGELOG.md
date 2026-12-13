@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `agent-relay-node`: signing back in as the original owner can restore a Codex registration's missing ownership without changing its address or message history when Relaycast supports owner recovery and Desktop saved the original owner binding.
+
 - `agent-relay-node`: Codex waits for the Cloud workspace's owner before creating its Relay registration. Workspace-key aliases keep the original registration's owner when the signed-in person changes.
 
 - fix(core-bridge): send spawn.invoke task&#95;id to match relay-node&#39;s contract (#2506, khaliqgant, 2026-12-20)
