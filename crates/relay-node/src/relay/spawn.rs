@@ -94,6 +94,7 @@ pub fn first_text(name: &str, address: &str, task: &str, report: &ReportBack) ->
         Some(lines) => format!("{header}\n{lines}"),
         None => header,
     };
+    let header = format!("{header}\n{}", report.owner_rule());
     if task.is_empty() {
         format!("{header}\n\nYou were started by Agent Relay with no task yet. Wait for a message.")
     } else {
@@ -727,6 +728,7 @@ pub(crate) mod tests {
 
     fn request(name: &str) -> SpawnRequest {
         SpawnRequest {
+            model_options: Default::default(),
             owner: None,
             task_id: None,
             invocation_id: format!("inv_{name}"),
@@ -1205,8 +1207,9 @@ pub(crate) mod tests {
         assert_eq!(
             launched[0].text,
             format!(
-                "[via Agent Relay — spawned as @w1 (w1@test-desk-desktop) · ref {}]\n\nFix CI",
-                crate::relay::delivery::policy::MessageRef::of("spawn-inv_w1")
+                "[via Agent Relay — spawned as @w1 (w1@test-desk-desktop) · ref {}]\n{}\n\nFix CI",
+                crate::relay::delivery::policy::MessageRef::of("spawn-inv_w1"),
+                crate::relay::hosted_mcp::OWNER_RULE_IF_AVAILABLE
             ),
             "no requester when Relaycast cannot be read; no socket when it does not serve"
         );
@@ -2081,7 +2084,10 @@ pub(crate) mod tests {
         };
         assert_eq!(
             first_text("w1", "w1@mac-desktop", "Fix CI", &quiet),
-            "[via Agent Relay — spawned as @w1 (w1@mac-desktop) · ref 0123456789ab]\n\nFix CI"
+            format!(
+                "[via Agent Relay — spawned as @w1 (w1@mac-desktop) · ref 0123456789ab]\n{}\n\nFix CI",
+                crate::relay::hosted_mcp::OWNER_RULE_IF_AVAILABLE
+            )
         );
         assert!(first_text("w1", "w1@mac-desktop", "", &quiet).contains("Wait for a message."));
         // With a requester and the socket serving, how to reach them comes
@@ -2883,6 +2889,32 @@ pub(crate) mod tests {
             core.hub.snapshot().spawn.unwrap().harness_descriptors,
             Some(crate::relay::harness::published())
         );
+    }
+
+    #[tokio::test]
+    async fn devin_effort_is_published_after_probing_off_the_node_task() {
+        let home = tempfile::tempdir().unwrap();
+        let core = core(home.path(), Arc::new(FakeSpawner::default()));
+        let offered = || {
+            core.spawn_advertisement(&[crate::relay::harness::devin::ID], &[])
+                .configured
+                .harnesses[0]
+                .supports_effort
+        };
+        // This test uses a single-thread runtime. Neither frame may wait for
+        // the probe or schedule a second one before the first completes.
+        assert!(!offered());
+        assert!(!offered());
+        let ledger = core.ledger();
+        assert!(ledger.lock().probing_devin);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !ledger.lock().devin_effort {
+                ledger.changed.notified().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(offered());
     }
 
     #[tokio::test]

@@ -676,10 +676,18 @@ pub fn claude_question_hook(socket: Option<&Path>, build: &Build) -> Result<()> 
 /// can never break the session it observes. `--dev` selects Agent Relay
 /// Dev's session socket (and drains an unmigrated legacy `inbox-dev.d` if
 /// present, without reading production's `inbox.d`).
-pub fn devin_hook(development: bool) -> Result<()> {
+///
+/// `question` is the question hook (`devin-hook --question`): it hands
+/// `ask_user_question` over and never drains the inbox. A plain
+/// `devin-hook` at PreToolUse, the question hook of an earlier build, hands
+/// it over too.
+pub fn devin_hook(development: bool, question: bool) -> Result<()> {
     let mut input = Vec::new();
     let _ = std::io::stdin().take(4 << 20).read_to_end(&mut input);
     let payload = serde_json::from_slice::<Value>(&input).unwrap_or_else(|_| json!({}));
+    if question && payload["hook_event_name"] != crate::relay::devin::QUESTION_EVENT {
+        return Ok(());
+    }
     let home = match paths::home() {
         Ok(home) => home,
         Err(_) => return Ok(()),
@@ -1181,6 +1189,38 @@ mod tests {
         )
         .0;
         assert!(late.starts_with("Agent Relay did not answer POST /send within 5 seconds."));
+    }
+
+    /// Codex's question hook with no core to reach prints `{}`, which Codex
+    /// takes as allow: the question shows in its dialog, never lost.
+    #[test]
+    fn the_codex_question_hook_lets_the_dialog_show_when_the_core_is_unreachable() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "fixtures/questions/codex-0.154-pre-tool-use-request-user-input.json"
+        ))
+        .unwrap();
+        let input = serde_json::to_vec(&fixture["input"]).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let missing = temp.path().join("no-core.sock");
+        let not_a_socket = temp.path().join("plain-file.sock");
+        std::fs::write(&not_a_socket, b"").unwrap();
+        for socket in [&missing, &not_a_socket] {
+            let (answer, receipt) = codex_hook_answer(
+                &input,
+                Some(socket),
+                &Build::Production,
+                SESSION_START_TIMEOUT,
+            );
+            assert_eq!(answer, json!({}), "{}", socket.display());
+            assert!(receipt.is_none());
+        }
+        let (answer, _) = codex_hook_answer(
+            b"not json",
+            Some(&missing),
+            &Build::Production,
+            SESSION_START_TIMEOUT,
+        );
+        assert_eq!(answer, json!({}));
     }
 
     /// Failed writes/flushes must leave startup fallback available.
@@ -1942,7 +1982,7 @@ mod tests {
     }
 }
 
-mod antigravity_hook;
+pub(crate) mod antigravity_hook;
 pub use antigravity_hook::antigravity_hook;
 mod antigravity_sidecar;
 pub use antigravity_sidecar::antigravity_sidecar;

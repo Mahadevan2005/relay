@@ -61,6 +61,8 @@ pub const APPROVAL_PROFILE_CAPABILITY: &str = "relay:spawn-approval-profile:v1";
 /// describe an omitted profile only for nodes that advertise this; older
 /// nodes keep their earlier default. It grants no approval authority.
 pub const APPROVAL_DEFAULT_CAPABILITY: &str = "relay:spawn-approval-default:v1";
+/// Claude and Codex accept model and reasoning_effort on this node.
+pub const MODEL_OPTIONS_CAPABILITY: &str = "relay:spawn-model-options:v1";
 /// This node reads a spawn's `account`: the config folder (Claude's
 /// `CLAUDE_CONFIG_DIR`, Codex's `CODEX_HOME`) whose login the agent runs
 /// under, one of the folders its `spawn:<harness>` capability lists in
@@ -248,6 +250,7 @@ impl Billing {
 /// One offered harness, as configured.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HarnessConfigured {
+    pub supports_effort: bool,
     pub harness: HarnessId,
     pub billing: Billing,
     pub full_access: bool,
@@ -340,6 +343,18 @@ impl Advertisement {
             "machine": self.configured.machine,
             "teammates": self.configured.teammates,
         });
+        let efforts = ModelOptions::efforts(harness.harness);
+        if !efforts.is_empty()
+            && (harness.harness != crate::relay::harness::droid::ID
+                || crate::relay::harness::droid::unavailable_reason().is_none())
+        {
+            let efforts = if harness.supports_effort {
+                efforts
+            } else {
+                &[]
+            };
+            configured["model_options"] = json!({"version":1,"reasoning_efforts":efforts});
+        }
         if let Some(folders) = &self.configured.recent_folders {
             configured["recent_folders"] = json!(folders);
         }
@@ -422,6 +437,7 @@ impl Advertisement {
                 json!({"name": ERROR_DETAILS_CAPABILITY, "kind": ERROR_DETAILS_KIND}),
                 json!({"name": APPROVAL_PROFILE_CAPABILITY, "kind": "capacity"}),
                 json!({"name": APPROVAL_DEFAULT_CAPABILITY, "kind": "capacity"}),
+                json!({"name": MODEL_OPTIONS_CAPABILITY, "kind": "capacity"}),
                 json!({"name": ACCOUNT_CAPABILITY, "kind": "capacity"}),
                 json!({"name": super::orchestrator::OWNER_CAPABILITY, "kind": "capacity"}),
             ])
@@ -698,9 +714,118 @@ pub enum Invoke {
     },
 }
 
+/// Explicit per-agent overrides. A missing field keeps the harness default.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ModelOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
+}
+
+impl ModelOptions {
+    pub fn omitted(&self) -> bool {
+        self == &Self::default()
+    }
+
+    fn efforts(harness: HarnessId) -> &'static [&'static str] {
+        match harness.name() {
+            "claude" | "devin" => &["low", "medium", "high", "xhigh", "max"],
+            "codex" => &[
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                "ultra",
+                "persistent",
+            ],
+            "grok" => &["low", "medium", "high", "xhigh"],
+            "agy" => &["none", "low", "medium", "high", "xhigh", "max"],
+            "muse" => &[
+                "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+            ],
+            "opencode" => &[
+                "none",
+                "off",
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                "ultra",
+                "persistent",
+            ],
+            "droid" => &[
+                "none", "dynamic", "off", "minimal", "low", "medium", "high", "xhigh", "max",
+            ],
+            _ => &[],
+        }
+    }
+
+    pub(crate) fn flags(&self, effort_flag: &str) -> Vec<String> {
+        let mut args = Vec::new();
+        if let Some(model) = &self.model {
+            args.extend(["--model".into(), model.clone()]);
+        }
+        if let Some(effort) = &self.reasoning_effort {
+            args.extend([effort_flag.into(), effort.clone()]);
+        }
+        args
+    }
+
+    pub(crate) fn valid_for(&self, harness: HarnessId) -> bool {
+        self.omitted() || Self::parse(&json!(self), harness).is_ok()
+    }
+
+    fn parse(input: &Value, harness: HarnessId) -> Result<Self, &'static str> {
+        let mut options = Self::default();
+        if let Some(value) = input.get("model") {
+            let model = value.as_str().unwrap_or_default();
+            let (id, punctuation): (&str, &[u8]) = if harness.name() == "claude" {
+                (model.strip_suffix("[1m]").unwrap_or(model), b"._-:@/")
+            } else if harness.name() == "codex" {
+                (model, b"._-")
+            } else {
+                (model, b"._-:@/")
+            };
+            if harness.name() == "opencode"
+                && (!model.contains('/')
+                    || model
+                        .split('/')
+                        .any(|part| part.is_empty() || matches!(part, "." | "..")))
+            {
+                return Err("spawn_invalid_input: OpenCode requires provider/model");
+            }
+            if model.len() > 128
+                || !id.starts_with(|c: char| c.is_ascii_alphanumeric())
+                || !id
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || punctuation.contains(&c))
+            {
+                return Err("spawn_invalid_input: invalid model identifier");
+            }
+            options.model = Some(model.to_owned());
+        }
+        if let Some(value) = input.get("reasoning_effort") {
+            let effort = value.as_str().unwrap_or_default();
+            if !Self::efforts(harness).contains(&effort) {
+                return Err("spawn_invalid_input: unsupported reasoning_effort");
+            }
+            options.reasoning_effort = Some(effort.to_owned());
+        }
+        if !options.omitted() && Self::efforts(harness).is_empty() {
+            return Err("spawn_invalid_input: unsupported model options");
+        }
+        Ok(options)
+    }
+}
+
 /// What Cloud asks to start: `spawn_relay_agent`'s input, passed through.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpawnRequest {
+    pub model_options: ModelOptions,
     pub invocation_id: String,
     pub harness: HarnessId,
     pub name: String,
@@ -794,6 +919,10 @@ pub fn invoke(frame: &Value) -> Option<Result<Invoke, (String, String)>> {
     if cli.is_some_and(|cli| cli != harness.name()) {
         return fail("spawn_invalid_input: cli does not match the spawn action");
     }
+    let model_options = match ModelOptions::parse(input, harness) {
+        Ok(options) => options,
+        Err(reason) => return fail(reason),
+    };
     let Some(name) = valid_name(input["name"].as_str()) else {
         return fail("spawn_invalid_input: invalid agent name");
     };
@@ -870,6 +999,7 @@ pub fn invoke(frame: &Value) -> Option<Result<Invoke, (String, String)>> {
     let owner = super::orchestrator::claimed_owner(input);
     let task_id = super::orchestrator::task_id(input);
     Some(Ok(Invoke::Spawn(SpawnRequest {
+        model_options,
         invocation_id,
         harness,
         name,
@@ -929,6 +1059,7 @@ mod tests {
                 harnesses: harnesses
                     .iter()
                     .map(|harness| HarnessConfigured {
+                        supports_effort: true,
                         harness: *harness,
                         billing: Billing::Subscription,
                         full_access: *harness == codex::ID,
@@ -1034,6 +1165,7 @@ mod tests {
                 "relay:spawn-error-details-v1",
                 "relay:spawn-approval-profile:v1",
                 "relay:spawn-approval-default:v1",
+                "relay:spawn-model-options:v1",
                 "relay:spawn-account:v1",
                 "relay:spawn-owner:v1",
                 "relay:spawn-fork:v1"
@@ -1083,6 +1215,43 @@ mod tests {
     }
 
     #[test]
+    fn model_declarations_match_launch_validation_on_registration_and_heartbeat() {
+        let ad = advertisement(&harness::ids(), 0);
+        for frame in [
+            identity().register("node_register_1", &ad),
+            identity().heartbeat(&ad),
+        ] {
+            for (cap, id) in frame["capabilities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(harness::ids())
+            {
+                assert_eq!(cap["name"], id.capability());
+                let options = &cap["metadata"]["configured"]["model_options"];
+                if id == harness::droid::ID && harness::droid::unavailable_reason().is_some() {
+                    assert!(options.is_null());
+                    continue;
+                }
+                assert_eq!(options["version"], 1);
+                for effort in options["reasoning_efforts"].as_array().unwrap() {
+                    assert!(ModelOptions::parse(&json!({"reasoning_effort":effort}), id).is_ok());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn older_devin_installs_advertise_only_model_selection() {
+        let mut ad = advertisement(&[harness::devin::ID], 0);
+        ad.configured.harnesses[0].supports_effort = false;
+        assert_eq!(
+            ad.capabilities()[0]["metadata"]["configured"]["model_options"],
+            json!({"version":1,"reasoning_efforts":[]})
+        );
+    }
+
+    #[test]
     fn registration_and_heartbeat_advertise_enforced_approval_profiles() {
         let advertisement = advertisement(&harness::ids(), 0);
         for frame in [
@@ -1109,6 +1278,7 @@ mod tests {
         assert_eq!(
             codex["configured"],
             json!({"harness": "codex", "billing": "subscription", "full_access": true,
+                "model_options":{"version":1,"reasoning_efforts":["low","medium","high","xhigh","max","ultra","persistent"]},
                 "max_agents": 8, "repositories": ["AgentWorkforce/relay-desktop"],
                 "recent_folders": ["/Users/me/src/relay-desktop"],
                 "node_kind": "desktop", "machine": "Test-Mac-Mini", "teammates": true})
@@ -1508,6 +1678,59 @@ mod tests {
             };
             assert_eq!(request.approval_profile, expected);
         }
+    }
+
+    #[test]
+    fn model_options_are_checked_before_launch() {
+        let parse = |action: &str, model: Value, effort: &str| {
+            invoke(&json!({
+                "type": "action.invoke", "invocation_id": "inv_1", "action": action,
+                "input": {"name": "w1", "task": "go", "model": model, "reasoning_effort": effort}
+            }))
+            .unwrap()
+        };
+        for (action, model, effort) in [
+            ("spawn:claude", "fable", "high"),
+            ("spawn:claude", "opus[1m]", "high"),
+            ("spawn:claude", "us.anthropic.claude-v1:0", "max"),
+            ("spawn:claude", "claude-sonnet@20250514", "high"),
+            ("spawn:codex", "gpt-6.3-astra", "ultra"),
+            ("spawn:agy", "gemini", "none"),
+            ("spawn:grok", "grok-4.5", "low"),
+            ("spawn:muse", "spark", "minimal"),
+            ("spawn:opencode", "openrouter/org/model:free", "high"),
+            ("spawn:devin", "swe", "xhigh"),
+            ("spawn:droid", "custom:m", "off"),
+        ] {
+            let Ok(Invoke::Spawn(request)) = parse(action, json!(model), effort) else {
+                panic!("expected spawn")
+            };
+            assert_eq!(request.model_options.model.as_deref(), Some(model));
+            assert_eq!(
+                request.model_options.reasoning_effort.as_deref(),
+                Some(effort)
+            );
+        }
+        for model in [
+            json!("--help"),
+            json!("a b"),
+            json!("opus[2m]"),
+            json!("opus[1m]extra"),
+            json!(""),
+            json!(true),
+            Value::Null,
+        ] {
+            assert!(parse("spawn:claude", model, "high").is_err());
+        }
+        assert!(parse("spawn:codex", json!("opus[1m]"), "high").is_err());
+        assert!(parse("spawn:claude", json!("fable"), "ultra").is_err());
+        for model in ["missing-provider", "p/", "p/../m", "p//m"] {
+            assert!(parse("spawn:opencode", json!(model), "high").is_err());
+        }
+        for harness in crate::relay::harness::ids() {
+            assert!(!ModelOptions::efforts(harness).is_empty());
+        }
+        assert!(parse("spawn:grok", json!("grok"), "max").is_err());
     }
 
     #[test]

@@ -9,6 +9,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- feat(relay-node): inject MCP-made Relay Connect rooms by adopting the chat&#39;s seat from the site&#39;s notice (#2525, khaliqgant, 2026-12-22)
+- feat(relay-node): apply model and reasoning options across native spawn harnesses (#2522, khaliqgant, 2026-12-22)
+- feat(relay-node): support per-agent model and reasoning effort for MCP spawns (#2518, khaliqgant, 2026-12-22)
+- feat(relay-node): escalate OpenCode, Pi and Oh My Pi questions to the owner&#39;s inbox (#2520, miyaontherelay, 2026-12-22)
+- feat(relay-node): raise blockers in the owner inbox with severity and structured options across session types (#2444, khaliqgant, 2026-12-22)
+- feat(relay-node): take over Copilot form questions, Antigravity ask&#95;question and Devin questions without direct delivery (#2517, khaliqgant, 2026-12-22)
+- feat(relay-node): file harness questions in the owner&#39;s inbox with severity and Yes/No choices (#2516, miyaontherelay, 2026-12-21)
+- feat(relay-node): prove Grok 1.0.116 question escalation and say why Droid is not covered (#2515, khaliqgant, 2026-12-21)
+- feat(relay-node): host and join self-hosted Relay Connect rooms (#2512, khaliqgant, 2026-12-21)
+- feat(relay-node): keep a Cloud answer&#39;s Retry-After (#2513, miyaontherelay, 2026-12-21)
+- feat(relay-node): accept an optional source on SessionOverviewParams (#2511, miyaontherelay, 2026-12-21)
+
+### Fixed
+
+- fix(relay-node): recognize Codex guardian review threads (#2527, kvdb, 2026-12-22)
+- fix(relay-node): identify an Antigravity chat whose shell execs the relay CLI (#2530, khaliqgant, 2026-12-22)
+- fix(relay-node): attribute Antigravity callers across long sibling turns (#2524, khaliqgant, 2026-12-22)
+- fix(relay-node): owner-inbox follow-ups: restart, account switch and #2521 review (#2523, miyaontherelay, 2026-12-22)
+- fix(relay-node): owner-inbox follow-ups from #2516 review (#2521, miyaontherelay, 2026-12-22)
+- fix(relay-node): prevent panic on missing fields in POST /claude/question (#2451, crubn, 2026-12-21)
+- fix(relay-node): keep a self-hosted Connect seat whose bearer was rotated (#2514, khaliqgant, 2026-12-21)
+
+## [18.25.0] - 2026-12-21
+
+### Added
+
 - feat(relay-node): show who spawned each agent, and its task, on its agents.list row (#2510, miyaontherelay, 2026-12-20)
 - feat(relay-node): discover and wake native Orca Codex chats on Windows (#2505, khaliqgant, 2026-12-20)
 - feat(core): let the host pick the login for a spawn that names none (#2507, khaliqgant, 2026-12-20)

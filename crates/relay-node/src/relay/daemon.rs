@@ -43,8 +43,9 @@ use tokio::sync::{mpsc, watch};
 pub mod key_rotation;
 mod plugins;
 pub use plugins::{
-    AccountPlugin, CallContext, ConnectionCaller, ExternalCaller, MethodExtension, Permit, Plugins,
-    SessionPolicy, SpawnCall, SpawnCallers, SpawnRequest, TurnEndAdvisories, TurnEndAdvisory,
+    AccountPlugin, CallContext, ConnectSeats, ConnectionCaller, ExternalCaller, MethodExtension,
+    NoConnectSeats, Permit, Plugins, SessionPolicy, SpawnCall, SpawnCallers, SpawnRequest,
+    TurnEndAdvisories, TurnEndAdvisory,
 };
 mod relaycast_writes;
 mod workspace_verification;
@@ -949,6 +950,10 @@ async fn run_with(
     let watchers = watchers::start(&core);
 
     tokio::spawn(crate::relay::trusted::keep_members_current(core.clone()));
+    // Questions a managed OpenCode session's question tool asks.
+    tokio::spawn(core.clone().opencode_question_loop());
+    // Owner-inbox items an earlier run left open, with nothing to read them.
+    tokio::spawn(core.clone().cancel_left_inbox_items_loop());
     let _ = stopping.wait_for(|stop| *stop).await;
 
     if let Some(relay_send) = relay_send {

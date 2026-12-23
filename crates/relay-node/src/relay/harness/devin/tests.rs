@@ -2,6 +2,14 @@ use super::*;
 use crate::relay::process::{FakeProcess, FakeProcesses};
 
 #[test]
+fn only_versions_with_acp_configuration_offer_effort() {
+    assert!(!supports_acp_effort("unknown"));
+    assert!(!supports_acp_effort("3000.11.0"));
+    assert!(supports_acp_effort("3000.11.1"));
+    assert!(supports_acp_effort("3000.17.16"));
+}
+
+#[test]
 fn descriptor_is_shared_and_unknown_or_other_sessions_are_not_owned() {
     let home = tempfile::tempdir().unwrap();
     let cx = HarnessContext::local(&BTreeMap::new(), home.path(), &home.path().join("data"));
@@ -268,6 +276,7 @@ fn timeout_host_fixture() {
     let provider = std::env::var_os(TIMEOUT_PROVIDER).expect("fixture provider");
     let marker = std::env::var(MARKER).expect("fixture launch identity");
     let _ = host::run(
+        &Default::default(),
         Path::new(&provider),
         Path::new(&directory),
         Path::new(&runtime),
@@ -335,6 +344,7 @@ fn startup_timeout_stops_owned_acp_child_even_when_it_ignores_stdin_eof() {
     let launch_id = crate::relay::store::random_uuid();
     let error = adapter.launch(
         &Launch {
+            model_options: Default::default(),
             harness: ID,
             name: "timeout-test".into(),
             text: "no task is ever submitted".into(),
@@ -382,6 +392,7 @@ fn startup_timeout_stops_owned_acp_child_even_when_it_ignores_stdin_eof() {
 fn host_arguments_pass_build_flag_explicitly_for_dev_and_profile() {
     let home = tempfile::tempdir().unwrap();
     let launch = Launch {
+        model_options: Default::default(),
         harness: ID,
         name: "worker".into(),
         text: "hello".into(),
