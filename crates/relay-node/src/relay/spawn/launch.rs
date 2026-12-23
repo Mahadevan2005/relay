@@ -35,6 +35,7 @@ pub const SPAWN_LOGS: &str = "spawned-agents";
 /// One agent to start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Launch {
+    pub model_options: super::wire::ModelOptions,
     pub harness: HarnessId,
     pub name: String,
     /// The first message, as the agent reads it.
@@ -132,6 +133,10 @@ impl LaunchError {
 /// Starts and watches spawned agents; the seam that keeps tests from
 /// running Codex or Claude.
 pub trait Spawner: Send + Sync {
+    fn supports_effort(&self, _harness: HarnessId) -> bool {
+        true
+    }
+
     /// The harnesses installed on this computer.
     fn available(&self) -> Vec<HarnessId>;
     /// Why `harness`, missing from `available`, cannot be spawned here when
@@ -342,6 +347,13 @@ use directory::directory_error;
 pub(super) use directory::{check_directory, DirectoryError};
 
 impl Spawner for RegistrySpawner {
+    fn supports_effort(&self, harness: HarnessId) -> bool {
+        self.0
+            .get(harness)
+            .and_then(|adapter| adapter.spawn())
+            .is_some_and(|facet| facet.supports_effort())
+    }
+
     fn available(&self) -> Vec<HarnessId> {
         self.0
             .adapters()
@@ -1343,6 +1355,7 @@ mod tests {
 
         fn launch(harness: crate::relay::harness::HarnessId, directory: &Path) -> Launch {
             Launch {
+                model_options: Default::default(),
                 harness,
                 name: "w1".into(),
                 text: "hi".into(),
